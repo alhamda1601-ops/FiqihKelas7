@@ -1,0 +1,120 @@
+// =========================================================================
+// KONFIGURASI GOOGLE SPREADSHEET & KEAMANAN
+// =========================================================================
+const SPREADSHEET_ID = "GANTI_DENGAN_ID_GOOGLE_SPREADSHEET_ANDA";
+const SHEET_NAME = "Rekap_Nilai";
+const TEACHER_PIN = "123456"; // Harus sama dengan PIN di script.js
+
+/**
+ * Menampilkan aplikasi web jika di-host langsung melalui Google Apps Script
+ */
+function doGet(e) {
+  // Jika request meminta data nilai untuk Dashboard Guru
+  if (e && e.parameter && e.parameter.action === "getGrades") {
+    return handleGetGrades(e.parameter.pin);
+  }
+  
+  // Default: merender halaman HTML jika di-host di Apps Script
+  return HtmlService.createHtmlOutputFromFile('index')
+    .setTitle('THAHARAH: Petualangan Menjadi Muslim yang Suci')
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}
+
+/**
+ * Menerima pengiriman nilai otomatis (POST) dari aplikasi peserta didik
+ */
+function doPost(e) {
+  try {
+    if (!e || !e.postData || !e.postData.contents) {
+      return createJsonResponse({ status: "error", message: "Data kosong." });
+    }
+
+    const data = JSON.parse(e.postData.contents);
+
+    // Validasi data sebelum disimpan
+    if (!data.nama || !data.kelas || typeof data.nilai !== "number") {
+      return createJsonResponse({ status: "error", message: "Format data tidak valid." });
+    }
+
+    // Sanitasi input string sederhana
+    const cleanName = String(data.nama).replace(/[<>]/g, "").trim();
+    const cleanClass = String(data.kelas).replace(/[<>]/g, "").trim();
+    const score = Math.max(0, Math.min(100, Number(data.nilai)));
+    const benar = Number(data.benar) || 0;
+    const salah = Number(data.salah) || 0;
+    const status = String(data.status || (score >= 75 ? "Tuntas" : "Perlu Pengayaan"));
+
+    const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    let sheet = ss.getSheetByName(SHEET_NAME);
+    
+    // Buat sheet otomatis jika belum ada
+    if (!sheet) {
+      sheet = ss.insertSheet(SHEET_NAME);
+      sheet.appendRow([
+        "Nomor", "Nama Peserta Didik", "Kelas", "Tanggal Pengerjaan", 
+        "Nilai", "Jumlah Benar", "Jumlah Salah", "Status Ketuntasan"
+      ]);
+    }
+
+    const nextRowNumber = sheet.getLastRow(); // Baris 1 adalah header
+    const tanggal = Utilities.formatDate(new Date(), "Asia/Jakarta", "dd/MM/yyyy HH:mm");
+
+    sheet.appendRow([
+      nextRowNumber,
+      cleanName,
+      cleanClass,
+      tanggal,
+      score,
+      benar,
+      salah,
+      status
+    ]);
+
+    return createJsonResponse({ status: "success", message: "Nilai berhasil disimpan." });
+  } catch (error) {
+    return createJsonResponse({ status: "error", message: error.toString() });
+  }
+}
+
+/**
+ * Membaca data rekap nilai khusus untuk Dashboard Guru yang terautentikasi
+ */
+function handleGetGrades(pin) {
+  if (pin !== TEACHER_PIN) {
+    return createJsonResponse({ status: "error", message: "Akses ditolak: PIN Guru salah." });
+  }
+
+  try {
+    const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    const sheet = ss.getSheetByName(SHEET_NAME);
+    if (!sheet || sheet.getLastRow() <= 1) {
+      return createJsonResponse({ status: "success", records: [] });
+    }
+
+    const rows = sheet.getDataRange().getValues();
+    const records = [];
+
+    // Mulai dari indeks 1 untuk melewati baris header
+    for (let i = 1; i < rows.length; i++) {
+      records.push({
+        nomor: rows[i][0],
+        nama: rows[i][1],
+        kelas: rows[i][2],
+        tanggal: rows[i][3],
+        nilai: rows[i][4],
+        benar: rows[i][5],
+        salah: rows[i][6],
+        status: rows[i][7]
+      });
+    }
+
+    return createJsonResponse({ status: "success", records: records });
+  } catch (error) {
+    return createJsonResponse({ status: "error", message: error.toString() });
+  }
+}
+
+function createJsonResponse(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
